@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"></head><body>
+<title>Zombie Splash</title>
+<meta name="claude:search" content="A 3D first-person zombie shooting game played in the browser. The player sprays and splashes transparent water from a water gun, and green zombies burst into green liquid. Works with mouse or touch.">
+<style>
+/* layout: full-screen 3D canvas, HUD pinned to the corners, one centred menu card */
+:root{--ink:#eafaff;--night:#0b1a2a;--water:#5fd6ff;--slime:#8dff3c;--danger:#ff5a4d;--nozzle:#ff9d1f;color-scheme:dark}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--night);color:var(--ink)}
+body{font-family:"Nunito",system-ui,sans-serif;user-select:none;-webkit-user-select:none;touch-action:none}
+[hidden]{display:none!important}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:none}
+#splat{pointer-events:none;cursor:auto}
+.hud{position:fixed;pointer-events:none;text-shadow:0 2px 6px #000a;font-weight:800}
+#tl{top:calc(12px + env(safe-area-inset-top,0px));left:max(16px,env(safe-area-inset-left,0px))}
+#tr{top:calc(12px + env(safe-area-inset-top,0px));right:max(16px,env(safe-area-inset-right,0px));text-align:right}
+#score{font:400 40px/1 "Luckiest Guy",Impact,sans-serif;color:var(--slime);font-variant-numeric:tabular-nums}
+.label{font-size:12px;letter-spacing:.12em;text-transform:uppercase;opacity:.85;margin:6px 0 3px}
+.bar{width:min(180px,38vw);height:12px;border:2px solid #ffffffaa;border-radius:8px;overflow:hidden;background:#0007}
+.bar i{display:block;height:100%;width:100%}
+#hp{background:var(--danger)}
+#tank{background:linear-gradient(#c9f4ff,var(--water) 40%,#1b8fd0)}
+#bl{left:max(16px,env(safe-area-inset-left,0px));bottom:calc(14px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:8px;pointer-events:auto}
+button{font:800 14px "Nunito",system-ui,sans-serif;color:var(--ink);background:#08131fcc;border:2px solid #ffffff55;border-radius:12px;padding:9px 14px;cursor:pointer}
+button[aria-pressed=true]{border-color:var(--water);background:#0d4a6bdd}
+button:focus-visible{outline:3px solid var(--nozzle)}
+#cross{position:fixed;width:34px;height:34px;margin:-17px;border:2px solid var(--water);border-radius:50%;pointer-events:none;box-shadow:0 0 8px #000}
+#cross:after{content:"";position:absolute;left:13px;top:13px;width:4px;height:4px;border-radius:50%;background:#fff}
+.warn{position:fixed;top:48%;pointer-events:none;font-size:34px;color:var(--slime);text-shadow:0 0 8px #000}
+#banner{position:fixed;left:0;right:0;top:22%;text-align:center;font:400 clamp(34px,8vw,64px) "Luckiest Guy",Impact,sans-serif;color:var(--slime);text-shadow:0 4px 0 #123c00,0 6px 20px #000;pointer-events:none;opacity:0;transition:opacity .4s}
+#hurt{position:fixed;inset:0;pointer-events:none;background:radial-gradient(transparent 45%,#c40000cc);opacity:0}
+#menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;background:#050c1488;z-index:5}
+.card{max-width:420px;width:100%;box-sizing:border-box;text-align:center;background:#08131fee;border:2px solid #5fd6ff66;border-radius:22px;padding:24px;max-height:100%;overflow:auto}
+h1{font:400 clamp(40px,11vw,58px)/.95 "Luckiest Guy",Impact,sans-serif;margin:0 0 12px;color:var(--slime);text-shadow:0 4px 0 #123c00}
+h1 span{color:var(--water);text-shadow:0 4px 0 #06364d}
+.card p{margin:8px 0;line-height:1.5;text-wrap:balance}
+#play{font:400 26px "Luckiest Guy",Impact,sans-serif;background:var(--nozzle);color:#241300;border:0;padding:12px 40px;margin-top:12px;box-shadow:0 5px 0 #8a4e00}
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Luckiest+Guy&family=Nunito:wght@600;800&display=swap">
+<canvas id="c"></canvas>
+<canvas id="splat"></canvas>
+<div id="hurt"></div>
+<div class="hud" id="tl"><div class="label">Zombies splashed</div><div id="score">0</div><div class="label" id="wave">Wave 1</div></div>
+<div class="hud" id="tr"><div class="label">Health</div><div class="bar"><i id="hp"></i></div><div class="label">Water tank</div><div class="bar"><i id="tank"></i></div></div>
+<div class="hud" id="bl">
+  <button id="m1" aria-pressed="true">1 · Water glass</button>
+  <button id="m2" aria-pressed="false">2 · Water jet</button>
+  <button id="snd" aria-pressed="true">Sound on</button>
+  <button id="pz">Pause</button>
+</div>
+<div id="cross"></div>
+<div class="warn" id="wl" style="left:max(8px,env(safe-area-inset-left,0px))" hidden>◀</div><div class="warn" id="wr" style="right:max(8px,env(safe-area-inset-right,0px))" hidden>▶</div>
+<div id="banner"></div>
+<div id="menu"><div class="card">
+  <h1 id="title">ZOMBIE<br><span>SPLASH</span></h1>
+  <p id="msg">The zombies are coming. Soak them before they reach you.</p>
+  <p id="help">Aim with the mouse and hold to fire. On a phone, touch and hold where you want to shoot.<br>Press 1 or 2 to change the water. The tank refills when you stop firing.</p>
+  <button id="play">PLAY</button>
+</div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+"use strict";
+const $=id=>document.getElementById(id);
+function fail(t){$('msg').textContent=t;$('play').hidden=true;}
+if(!window.THREE){fail('The 3D library did not load. Check your internet connection and reload.');return;}
+const canvas=$('c');
+let renderer;
+try{renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance'});}
+catch(e){fail('This browser could not start 3D graphics (WebGL).');return;}
+const V=THREE.Vector3, rnd=(a,b)=>a+Math.random()*(b-a), clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const EYE=2.0, G=new V(0,-14,0);
+
+const scene=new THREE.Scene(), water=new THREE.Scene();
+scene.fog=new THREE.Fog(0x1c3a4a,18,55);
+const camera=new THREE.PerspectiveCamera(68,1,0.05,300);
+camera.position.set(0,EYE,0);camera.rotation.order='YXZ';scene.add(camera);
+
+/* ---------- lights, sky, world ---------- */
+scene.add(new THREE.HemisphereLight(0x9fd0ff,0x2a3318,0.75));
+const moonL=new THREE.DirectionalLight(0xcfe4ff,0.8);moonL.position.set(-8,14,4);scene.add(moonL);
+const warm=new THREE.DirectionalLight(0xffa35c,0.45);warm.position.set(6,3,6);scene.add(warm);
+
+scene.add(new THREE.Mesh(new THREE.SphereGeometry(150,32,16),new THREE.ShaderMaterial({side:THREE.BackSide,fog:false,depthWrite:false,
+ vertexShader:'varying vec3 p;void main(){p=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+ fragmentShader:`varying vec3 p;
+ void main(){vec3 d=normalize(p);float h=clamp(d.y,0.,1.);
+ vec3 c=mix(vec3(.62,.36,.34),vec3(.11,.23,.30),smoothstep(0.,.12,h));c=mix(c,vec3(.03,.06,.15),smoothstep(.1,.6,h));
+ float m=distance(d,normalize(vec3(-.35,.34,-1.)));c+=vec3(.95,.97,.85)*smoothstep(.062,.058,m)+vec3(.25,.3,.35)*exp(-m*9.);
+ vec3 q=floor(d*190.);float s=fract(sin(dot(q,vec3(12.9,78.2,37.7)))*43758.5);c+=step(.9975,s)*smoothstep(.1,.4,h)*.8;
+ gl_FragColor=vec4(c,1.);}`})));
+
+function canvasTex(w,h,draw){const c=document.createElement('canvas');c.width=w;c.height=h;draw(c.getContext('2d'),w,h);return new THREE.CanvasTexture(c);}
+const groundT=canvasTex(512,512,(g,w)=>{g.fillStyle='#2f4426';g.fillRect(0,0,w,w);
+ for(let i=0;i<9000;i++){g.fillStyle=`hsl(${rnd(60,115)},${rnd(20,45)}%,${rnd(10,30)}%)`;g.fillRect(rnd(0,w),rnd(0,w),rnd(1,4),rnd(2,9));}});
+groundT.wrapS=groundT.wrapT=THREE.RepeatWrapping;groundT.repeat.set(24,24);groundT.anisotropy=8;
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(200,200),new THREE.MeshLambertMaterial({map:groundT}));
+ground.rotation.x=-Math.PI/2;scene.add(ground);
+
+const lam=c=>new THREE.MeshLambertMaterial({color:c});
+function mesh(geo,mat,x,y,z,parent){const m=new THREE.Mesh(geo,mat);m.position.set(x,y,z);(parent||scene).add(m);return m;}
+const box=(w,h,d)=>new THREE.BoxGeometry(w,h,d), cyl=(a,b,h,s)=>new THREE.CylinderGeometry(a,b,h,s||12), sph=(r,a,b)=>new THREE.SphereGeometry(r,a||16,b||12);
+
+const stone=lam(0x7d8a92), wood=lam(0x3a2b22), fenceM=lam(0x55463a);
+for(let i=0;i<46;i++){const a=rnd(-2.4,2.4),r=rnd(6,32),g=new THREE.Group();g.position.set(Math.sin(a)*r,0,-Math.cos(a)*r);
+ if(Math.abs(g.position.x)<3&&g.position.z>-14)continue;
+ mesh(box(.8,1,.18),stone,0,.5,0,g);const top=mesh(cyl(.4,.4,.18,18),stone,0,1,0,g);top.rotation.x=Math.PI/2;
+ g.rotation.set(rnd(-.12,.12),rnd(-.4,.4),rnd(-.18,.18));scene.add(g);}
+function branch(p,len,r,depth){const g=new THREE.Group();p.add(g);mesh(cyl(r*.6,r,len,7),wood,0,len/2,0,g);
+ if(depth>0)for(let i=0;i<3;i++){const b=branch(g,len*rnd(.55,.75),r*.55,depth-1);b.position.y=len*rnd(.55,1);b.rotation.set(rnd(-1,1),rnd(0,6),rnd(-1,1));}
+ return g;}
+for(let i=0;i<14;i++){const a=-2+i*.31+rnd(-.1,.1),r=rnd(26,38),t=branch(scene,rnd(2.5,3.8),.3,3);t.position.set(Math.sin(a)*r,0,-Math.cos(a)*r);}
+for(let a=-2.6;a<2.6;a+=.028){const p=mesh(box(.16,rnd(1.3,1.6),.1),fenceM,Math.sin(a)*34,.7,-Math.cos(a)*34);p.rotation.y=-a;p.rotation.z=rnd(-.08,.08);}
+const winM=new THREE.MeshBasicMaterial({color:0xffc466,fog:false}), houseM=lam(0x17242e), roofM=lam(0x0e151d);
+[[-24,-40],[-6,-48],[15,-44],[32,-32],[-38,-22]].forEach(([x,z])=>{const g=new THREE.Group();g.position.set(x,0,z);g.lookAt(0,0,0);scene.add(g);
+ mesh(box(7,5,5),houseM,0,2.5,0,g);const r=mesh(new THREE.ConeGeometry(5.4,3,4),roofM,0,6.5,0,g);r.rotation.y=Math.PI/4;
+ for(let i=-1;i<=1;i++)if(Math.random()<.75)mesh(new THREE.PlaneGeometry(.9,1.1),winM,i*2,2.4,2.52,g);});
+
+/* ---------- water material (refracts the scene behind it) ---------- */
+let grab=null;
+const uni={tex:{value:null},res:{value:new THREE.Vector2()},time:{value:0}};
+const waterMat=new THREE.ShaderMaterial({uniforms:uni,
+ vertexShader:`uniform float time;varying vec3 vN,vP;
+ void main(){vec3 p=position;vec4 lp;vec3 n=normal;
+ float a=sin(p.x*17.+time*19.)*sin(p.y*19.-time*23.)*sin(p.z*15.+time*17.);
+ p+=n*a*.02;n=normalize(n+.35*vec3(sin(p.y*23.+time*21.),sin(p.z*21.-time*18.),sin(p.x*19.+time*25.)));
+ #ifdef USE_INSTANCING
+  lp=instanceMatrix*vec4(p,1.);mat3 m=mat3(instanceMatrix);n/=vec3(dot(m[0],m[0]),dot(m[1],m[1]),dot(m[2],m[2]));n=m*n;
+ #else
+  lp=vec4(p,1.);
+ #endif
+ vec4 mv=modelViewMatrix*lp;vP=mv.xyz;vN=normalize(normalMatrix*n);gl_Position=projectionMatrix*mv;}`,
+ fragmentShader:`uniform sampler2D tex;uniform vec2 res;varying vec3 vN,vP;
+ void main(){vec3 n=normalize(vN),v=normalize(-vP);if(!gl_FrontFacing)n=-n;
+ float nv=clamp(dot(n,v),0.,1.),f=pow(1.-nv,2.5);
+ vec2 uv=gl_FragCoord.xy/res,o=n.xy*(.025+.05*(1.-nv));
+ vec3 c=vec3(texture2D(tex,uv-o*1.08).r,texture2D(tex,uv-o).g,texture2D(tex,uv-o*.92).b);
+ c=c*vec3(.85,1.,1.08)+vec3(.05,.13,.18);
+ c*=1.-.28*smoothstep(.25,.55,1.-nv)*(1.-smoothstep(.55,.85,1.-nv));
+ c=mix(c,vec3(.68,.9,1.),f*.8);
+ vec3 h1=normalize(normalize(vec3(-.5,.8,.4))+v),h2=normalize(normalize(vec3(.7,-.2,.5))+v);
+ c+=pow(max(dot(n,h1),0.),90.)*1.3+pow(max(dot(n,h2),0.),40.)*.45;
+ gl_FragColor=vec4(c,1.);}`});
+
+/* ---------- particles ---------- */
+const dummy=new THREE.Object3D(), UP=new V(0,1,0), col=new THREE.Color();
+function Pool(n,mat,parent,colored){
+ const m=new THREE.InstancedMesh(sph(1,10,8),mat,n);m.frustumCulled=false;parent.add(m);
+ const list=Array.from({length:n},()=>({life:0,p:new V(),v:new V(),s:0}));let next=0;
+ dummy.scale.set(0,0,0);dummy.updateMatrix();
+ for(let i=0;i<n;i++){m.setMatrixAt(i,dummy.matrix);if(colored)m.setColorAt(i,col.set(0x66ff22));}
+ return{
+  add(p,v,s,life,c){const i=next;next=(next+1)%n;const d=list[i];d.p.copy(p);d.v.copy(v);d.s=s;d.life=life;if(colored){m.setColorAt(i,col.set(c));m.instanceColor.needsUpdate=true;}},
+  update(dt){list.forEach((d,i)=>{
+   if(d.life>0){d.life-=dt;d.v.addScaledVector(G,dt);d.p.addScaledVector(d.v,dt);if(d.p.y<.02)d.life=0;}
+   if(d.life>0){const sp=d.v.length(),k=d.s*Math.min(1,d.life*4),st=1+Math.min(sp*.09,1.6);
+    dummy.position.copy(d.p);dummy.quaternion.setFromUnitVectors(UP,sp>.01?dummy.up.copy(d.v).divideScalar(sp):UP);
+    dummy.scale.set(k,k*st,k);}else dummy.scale.set(0,0,0);
+   dummy.updateMatrix();m.setMatrixAt(i,dummy.matrix);});m.instanceMatrix.needsUpdate=true;},
+  clear(){list.forEach(d=>d.life=0);}
+ };
+}
+const drops=Pool(700,waterMat,water,false);
+const goo=Pool(700,new THREE.MeshPhongMaterial({color:0xffffff,emissive:0x1d5c00,specular:0xddffcc,shininess:90}),scene,true);
+function burst(pool,p,n,speed,size,c){for(let i=0;i<n;i++){const v=new V(rnd(-1,1),rnd(-.2,1.4),rnd(-1,1)).normalize().multiplyScalar(rnd(.25,1)*speed);
+ pool.add(p,v,size*rnd(.35,1),rnd(.5,1.2),c&&c[i%c.length]);}}
+
+/* ground stains: wet patches and green puddles */
+const blobT=canvasTex(128,128,(g)=>{g.fillStyle='#fff';g.beginPath();g.arc(64,64,34,0,7);g.fill();
+ for(let i=0;i<26;i++){const a=rnd(0,7),r=rnd(30,54);g.beginPath();g.arc(64+Math.cos(a)*r,64+Math.sin(a)*r,rnd(3,11),0,7);g.fill();}});
+const stains=[];
+function stain(p,color,size,life,op){const m=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({map:blobT,color,transparent:true,opacity:op,depthWrite:false}));
+ m.rotation.set(-Math.PI/2,0,rnd(0,7));m.position.set(p.x,.015+Math.random()*.01,p.z);m.scale.setScalar(size*.3);scene.add(m);stains.push({m,size,life,max:life,op});}
+
+/* ---------- water gun ---------- */
+const gun=new THREE.Group();camera.add(gun);
+const plastic=(c,s)=>new THREE.MeshPhongMaterial({color:c,shininess:s||80,specular:0x999999});
+const blue=plastic(0x1f7fe0), yellow=plastic(0xffd21f), orange=plastic(0xff6a13), dark=plastic(0x1c2733,30), skin=plastic(0xd99a74,12), sleeve=plastic(0x7a2e3a,5);
+function tube(r1,r2,len,mat,x,y,z){const m=mesh(cyl(r1,r2,len,20),mat,x,y,z,gun);m.rotation.x=-Math.PI/2;return m;}
+tube(.075,.075,.56,blue,0,0,0);
+tube(.082,.082,.05,yellow,0,0,-.27);tube(.082,.082,.05,yellow,0,0,.25);
+tube(.034,.05,.3,yellow,0,.005,-.42);
+tube(.05,.05,.07,orange,0,.005,-.59);tube(.02,.028,.05,dark,0,.005,-.64);
+const pump=tube(.056,.056,.2,orange,0,-.09,-.3);tube(.018,.018,.34,dark,0,-.085,-.2);
+function part(geo,mat,x,y,z,rx){const m=mesh(geo,mat,x,y,z,gun);m.rotation.x=rx||0;return m;}
+part(box(.07,.19,.09),blue,0,-.14,.15,-.35);
+part(box(.026,.07,.022),orange,0,-.095,.055,.25);
+part(new THREE.TorusGeometry(.055,.012,8,20,Math.PI),yellow,0,-.075,.065,0).rotation.set(0,Math.PI/2,Math.PI);
+part(box(.09,.09,.16),yellow,0,-.01,.34);
+part(box(.02,.035,.04),dark,0,.09,-.2);
+/* hands */
+function limb(a,b,r1,r2,mat,parent){const d=b.clone().sub(a),m=new THREE.Mesh(cyl(r2,r1,d.length(),12),mat);
+ m.position.copy(a).addScaledVector(d,.5);m.quaternion.setFromUnitVectors(UP,d.normalize());parent.add(m);
+ mesh(sph(r1,12,8),mat,a.x,a.y,a.z,parent);mesh(sph(r2,12,8),mat,b.x,b.y,b.z,parent);return m;}
+limb(new V(.14,-.36,.52),new V(.02,-.18,.19),.075,.042,sleeve,gun);
+limb(new V(.035,-.17,.18),new V(.0,-.13,.14),.055,.05,skin,gun);
+for(let i=0;i<3;i++)limb(new V(.045,-.11-i*.033,.13+i*.012),new V(-.04,-.115-i*.033,.1+i*.012),.018,.017,skin,gun);
+limb(new V(-.36,-.38,.3),new V(-.07,-.15,-.26),.07,.038,sleeve,gun);
+limb(new V(-.07,-.15,-.27),new V(-.01,-.14,-.3),.048,.045,skin,gun);
+for(let i=0;i<4;i++)limb(new V(-.055,-.135,-.36+i*.038),new V(.052,-.085,-.36+i*.038),.018,.016,skin,gun);
+/* clear tank with water inside */
+const TANK_POS=new V(0,.165,.04), TR=.1, TL=.26;
+const capsule=(r,l)=>{const p=[];for(let i=0;i<=8;i++){const a=-Math.PI/2+i*Math.PI/16;p.push(new THREE.Vector2(Math.max(.001,Math.cos(a)*r),-l/2+Math.sin(a)*r*.55));}
+ for(let i=0;i<=8;i++){const a=i*Math.PI/16;p.push(new THREE.Vector2(Math.max(.001,Math.cos(a)*r),l/2+Math.sin(a)*r*.55));}return new THREE.LatheGeometry(p,32);};
+const tankGroup=new THREE.Group();tankGroup.position.copy(TANK_POS);tankGroup.rotation.x=Math.PI/2;gun.add(tankGroup);
+part(cyl(.035,.035,.06,14),yellow,0,.07,.04);
+const cap=part(cyl(.04,.04,.04,8),orange,0,.275,.04);
+[-1,1].forEach(s=>{const r=mesh(new THREE.TorusGeometry(TR+.002,.011,8,32),yellow,0,s*TL/2,0,tankGroup);r.rotation.x=Math.PI/2;});
+const clipPlane=new THREE.Plane(new V(0,-1,0),0);
+const tankWater=new THREE.Mesh(capsule(TR-.012,TL-.01),waterMat.clone());
+tankWater.material.uniforms={tex:uni.tex,res:uni.res,time:uni.time,level:{value:0}};
+tankWater.material.vertexShader='varying vec3 vN,vP;void main(){vec4 mv=modelViewMatrix*vec4(position,1.);vP=mv.xyz;vN=normalize(normalMatrix*normal);gl_Position=projectionMatrix*mv;}';
+tankWater.material.fragmentShader=tankWater.material.fragmentShader
+ .replace('varying vec3 vN,vP;','varying vec3 vN,vP;uniform float level,time;')
+ .replace('void main(){','void main(){float surf=level+sin(vP.x*60.+time*5.)*.004;if(vP.y>surf)discard;')
+ .replace('gl_FragColor=vec4(c,1.);','c=mix(c,vec3(.1,.55,.85),.3);c+=smoothstep(.012,0.,surf-vP.y)*.55;gl_FragColor=vec4(c,1.);');
+tankWater.material.side=THREE.DoubleSide;tankWater.matrixAutoUpdate=false;tankWater.renderOrder=1;water.add(tankWater);
+const shell=new THREE.Mesh(capsule(TR,TL),new THREE.ShaderMaterial({transparent:true,depthWrite:false,
+ vertexShader:'varying vec3 vN,vP,vL;void main(){vL=position;vec4 mv=modelViewMatrix*vec4(position,1.);vP=mv.xyz;vN=normalize(normalMatrix*normal);gl_Position=projectionMatrix*mv;}',
+ fragmentShader:`varying vec3 vN,vP,vL;void main(){vec3 n=normalize(vN),v=normalize(-vP);float f=pow(1.-abs(dot(n,v)),2.);
+ float s=pow(max(dot(n,normalize(normalize(vec3(-.6,.7,.5))+v)),0.),30.);
+ float ring=step(.88,fract(vL.y*22.))*step(.07,vL.x)*.25;
+ gl_FragColor=vec4(vec3(.82,.95,1.),.07+f*.6+s*.8+ring);}`}));
+shell.matrixAutoUpdate=false;shell.renderOrder=2;water.add(shell);
+
+/* ---------- zombies ---------- */
+const zSkin=[0x6fbf3f,0x84c94a,0x57a83c,0x9acb3d].map(c=>new THREE.MeshPhongMaterial({color:c,emissive:0x143508,shininess:12}));
+const shirts=[0x4a5a78,0x6d4650,0x5b5348,0x3f6b66,0x76704a].map(lam), pants=[0x2c3342,0x3a3026,0x283a30].map(lam);
+const eyeM=new THREE.MeshBasicMaterial({color:0xfff35a}), black=new THREE.MeshBasicMaterial({color:0x10140a}), tooth=lam(0xd8d3a0), gore=lam(0x39761f);
+const shadowM=new THREE.MeshBasicMaterial({map:blobT,color:0x000000,transparent:true,opacity:.4,depthWrite:false});
+const pick=a=>a[Math.random()*a.length|0];
+function makeZombie(){
+ const g=new THREE.Group(), body=new THREE.Group(), skinM=pick(zSkin), sh=pick(shirts), pa=pick(pants);g.add(body);
+ const sd=mesh(new THREE.PlaneGeometry(1.4,1.4),shadowM,0,.03,0,g);sd.rotation.x=-Math.PI/2;
+ const legs=[-1,1].map(s=>{const h=new THREE.Group();h.position.set(s*.17,.92,0);body.add(h);
+  limb(new V(0,0,0),new V(s*.02,-.45,.03),.13,.1,pa,h);limb(new V(s*.02,-.45,.03),new V(s*.03,-.84,0),.095,.07,skinM,h);
+  mesh(box(.16,.11,.3),black,s*.03,-.87,.06,h);return h;});
+ const torso=new THREE.Group();torso.position.y=.92;body.add(torso);
+ limb(new V(0,.02,0),new V(0,.55,.04),.23,.29,sh,torso).scale.z=.7;
+ for(let i=0;i<7;i++){const t=mesh(new THREE.ConeGeometry(.07,rnd(.12,.25),4),sh,Math.cos(i*.9)*.2,-.06,Math.sin(i*.9)*.14,torso);t.rotation.x=Math.PI;}
+ mesh(sph(.09),gore,rnd(-.12,.12),rnd(.15,.4),.19,torso).scale.set(1,1.3,.35);
+ const head=new THREE.Group();head.position.set(0,.84,.1);torso.add(head);
+ limb(new V(0,.68,.04),new V(0,.8,.09),.09,.08,skinM,torso);
+ mesh(sph(.24,22,18),skinM,0,.05,0,head).scale.set(.95,1.12,1);
+ mesh(sph(.17),skinM,0,-.11,.05,head).scale.set(1,.75,1);
+ [-1,1].forEach(s=>{mesh(sph(.072),black,s*.095,.08,.19,head);mesh(sph(.044),eyeM,s*.095,.08,.235,head);mesh(sph(.016),black,s*.095,.075,.276,head);
+  mesh(box(.14,.045,.08),skinM,s*.1,.17,.2,head).rotation.z=s*.35;mesh(sph(.06),skinM,s*.23,.05,0,head);});
+ mesh(sph(.045),gore,0,.0,.25,head);
+ mesh(sph(.09),black,0,-.12,.17,head).scale.set(1,.65,.6);
+ for(let i=0;i<4;i++)mesh(box(.025,.04,.02),tooth,-.055+i*.037,i%2?-.085:-.095,.222,head);
+ for(let i=0;i<9;i++){const h=mesh(new THREE.ConeGeometry(.025,rnd(.08,.18),5),black,rnd(-.16,.16),.3,rnd(-.12,.08),head);h.rotation.set(rnd(-.7,.7),0,rnd(-.7,.7));}
+ const arms=[-1,1].map(s=>{const a=new THREE.Group();a.position.set(s*.31,.55,.03);torso.add(a);
+  limb(new V(0,0,0),new V(s*.08,-.14,.3),.1,.075,sh,a);limb(new V(s*.08,-.14,.3),new V(s*.03,-.1,.66),.07,.055,skinM,a);
+  for(let i=-1;i<=1;i++)limb(new V(s*.03+i*.04,-.1,.68),new V(s*.03+i*.06,-.17,.8),.022,.012,skinM,a);return a;});
+ return{g,body,torso,head,legs,arms};
+}
+
+/* ---------- audio ---------- */
+let ac=null,noiseBuf,sound=true;
+function initAudio(){try{if(!ac){ac=new (window.AudioContext||window.webkitAudioContext)();noiseBuf=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);
+ const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;}ac.resume();}catch(e){ac=null;}}
+function noise(dur,f0,f1,vol,type){if(!ac||!sound)return;const t=ac.currentTime,s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();
+ s.buffer=noiseBuf;f.type=type||'bandpass';f.frequency.setValueAtTime(f0,t);f.frequency.exponentialRampToValueAtTime(f1,t+dur);
+ g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);s.connect(f);f.connect(g);g.connect(ac.destination);s.start(t,Math.random()*.5,dur);}
+function tone(f0,f1,dur,vol,type){if(!ac||!sound)return;const t=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();o.type=type||'sine';
+ o.frequency.setValueAtTime(f0,t);o.frequency.exponentialRampToValueAtTime(f1,t+dur);g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);
+ o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+dur);}
+
+/* ---------- screen splatter ---------- */
+const sc=$('splat'),sg=sc.getContext('2d');let splatLife=0;
+function screenSplat(){const w=sc.width,h=sc.height;for(let i=0;i<5;i++){const x=Math.random()<.5?rnd(0,w*.3):rnd(w*.7,w),y=rnd(0,h*.8),r=rnd(14,46);
+ sg.fillStyle='rgba(90,220,30,.75)';sg.beginPath();sg.arc(x,y,r,0,7);sg.fill();
+ for(let j=0;j<8;j++){const a=rnd(0,7),d=r*rnd(1,2.2);sg.beginPath();sg.arc(x+Math.cos(a)*d,y+Math.sin(a)*d,r*rnd(.08,.25),0,7);sg.fill();}
+ sg.fillRect(x-r*.15,y,r*.3,r*rnd(1,3));sg.fillStyle='rgba(220,255,170,.7)';sg.beginPath();sg.arc(x-r*.3,y-r*.3,r*.18,0,7);sg.fill();}splatLife=2.2;}
+
+/* ---------- game state ---------- */
+let zombies=[],shots=[],state='menu',score=0,hp=100,tank=100,wave=1,toSpawn=0,spawnT=0,cool=0,mode=1,best=0,recoil=0,shake=0,hurtA=0,breakT=0;
+try{best=+localStorage.getItem('zs-best')||0;}catch(e){}
+const pointer=new THREE.Vector2(0,0);let firing=false,pointerType='mouse';
+let maxYaw=.7,baseFov=68,spread=1;
+
+function banner(t){const b=$('banner');b.textContent=t;b.style.opacity=1;clearTimeout(banner.t);banner.t=setTimeout(()=>b.style.opacity=0,1600);}
+function startWave(){toSpawn=4+wave*3;spawnT=.5;$('wave').textContent='Wave '+wave;banner('WAVE '+wave);}
+function spawn(){const z=makeZombie(),a=rnd(-spread,spread),r=wave===1?rnd(16,22):rnd(19,30),type=Math.random();
+ z.g.position.set(Math.sin(a)*r,0,-Math.cos(a)*r);
+ z.scale=rnd(.95,1.1);z.speed=rnd(.9,1.3)+wave*.12;
+ if(wave>1&&type<.2){z.scale=.85;z.speed*=1.8;}else if(wave>2&&type>.85){z.scale=1.4;z.speed*=.75;}
+ z.g.scale.setScalar(z.scale);z.phase=rnd(0,6);z.hit=0;z.dead=0;z.rise=0;scene.add(z.g);zombies.push(z);
+ burst(goo,z.g.position.clone().setY(.1),8,2.5,.05,[0x3d2a18,0x2a1d10]);
+ if(Math.random()<.5)tone(rnd(90,140),rnd(50,70),rnd(.5,.9),.07,'sawtooth');}
+function kill(z){if(z.dead)return;z.dead=.001;score++;$('score').textContent=score;
+ const p=z.g.position.clone();p.y=1.35*z.scale;
+ const greens=[0x6dff1f,0x9dff3c,0x3fd10f,0xc4ff5a];
+ burst(goo,p,Math.round(100*z.scale),6,.062*z.scale,greens);burst(goo,p.clone().setY(.8),34,3.5,.08,greens);burst(drops,p,22,5,.06);
+ stain(p,0x57e012,3*z.scale,9,.85);noise(.4,1600,120,.6,'lowpass');tone(220,45,.35,.18,'square');
+ const d=Math.hypot(p.x,p.z);if(d<6){screenSplat();shake=.12;}}
+function reset(){zombies.forEach(z=>scene.remove(z.g));zombies=[];shots.forEach(s=>water.remove(s.m));shots=[];
+ stains.forEach(s=>scene.remove(s.m));stains.length=0;drops.clear();goo.clear();sg.clearRect(0,0,sc.width,sc.height);
+ score=0;hp=100;tank=100;wave=1;breakT=0;cool=.25;$('score').textContent=0;startWave();}
+function showMenu(title,msg,btn){$('title').innerHTML=title;$('msg').textContent=msg;$('play').textContent=btn;$('menu').hidden=false;canvas.style.cursor='auto';$('cross').hidden=true;}
+function play(){initAudio();if(state!=='paused')reset();state='play';$('menu').hidden=true;canvas.style.cursor='none';$('cross').hidden=pointerType!=='mouse';firing=false;}
+function pause(){if(state!=='play')return;state='paused';firing=false;showMenu('PAUSED','Take a breath. The zombies will wait.','RESUME');}
+function gameOver(){state='over';firing=false;best=Math.max(best,score);try{localStorage.setItem('zs-best',best);}catch(e){}
+ showMenu('GAME<br><span>OVER</span>',`You splashed ${score} zombies and reached wave ${wave}. Your best is ${best}.`,'PLAY AGAIN');}
+
+/* ---------- aiming and firing ---------- */
+const ray=new THREE.Raycaster(), tmp=new V(), tmp2=new V(), aim=new V(0,1,-12), nozzle=new V();
+function findAim(){ray.setFromCamera(pointer,camera);const o=ray.ray.origin,d=ray.ray.direction;let bestT=1e9;
+ zombies.forEach(z=>{if(z.dead)return;[[.55,.38],[1.25,.45],[1.82,.34]].forEach(([y,r])=>{
+  tmp.copy(z.g.position);tmp.y=y*z.scale;tmp2.copy(tmp).sub(o);const t=tmp2.dot(d);
+  if(t>0&&t<bestT&&tmp2.lengthSq()-t*t<(r*z.scale)**2){bestT=t;aim.copy(tmp);}});});
+ if(bestT<1e9)return;
+ let t=d.y<-.001?-o.y/d.y:30;aim.copy(o).addScaledVector(d,Math.min(t,30));}
+function fire(){
+ const cost=mode===1?5:.7;
+ if(tank<cost){if(cool<=0){noise(.08,900,700,.15);cool=.3;}return;}
+ tank-=cost;findAim();
+ nozzle.set(0,.005,-.68);gun.localToWorld(nozzle);
+ const speed=mode===1?24:30, t=Math.max(nozzle.distanceTo(aim)/speed,.05);
+ const v=aim.clone().sub(nozzle).addScaledVector(G,-.5*t*t).divideScalar(t);
+ if(mode===1){
+  const m=new THREE.Group();
+  [[0,0,0,.15],[.07,.04,.12,.095],[-.08,-.03,.2,.075],[.02,-.06,.32,.055],[-.02,.05,.42,.038]].forEach(([x,y,z,r])=>{const s=mesh(sph(1,20,16),waterMat,x,y,z,m);s.scale.set(r,r,r*1.35);});
+  m.children.forEach(o=>{o.position.multiplyScalar(1.7);o.scale.multiplyScalar(1.7);});water.add(m);m.position.copy(nozzle);m.scale.setScalar(.3);shots.push({m,p:nozzle.clone(),v,r:.5,life:2.5,big:true,age:0});
+  for(let i=0;i<34;i++)drops.add(nozzle,v.clone().multiplyScalar(rnd(.6,1)).add(tmp.set(rnd(-2,2),rnd(-1.5,2.5),rnd(-2,2))),rnd(.016,.05),rnd(.4,.9));
+  cool=.32;recoil=1;noise(.28,2600,500,.45);tone(520,140,.16,.12);
+ }else{
+  for(let i=0;i<3;i++){const p=nozzle.clone().addScaledVector(v,i*.0075);
+   const vv=v.clone().add(tmp.set(rnd(-.25,.25),rnd(-.25,.25),rnd(-.25,.25)));
+   shots.push({m:null,p,v:vv,r:.1,life:1.6,big:false,age:0,s:rnd(.036,.056)});}
+  if(Math.random()<.5)drops.add(nozzle,v.clone().multiplyScalar(.8).add(tmp.set(rnd(-2,2),rnd(-2,2),rnd(-2,2))),.014,.4);
+  cool=.025;recoil=Math.max(recoil,.25);noise(.07,3200,2200,.12);
+ }
+}
+const jet=new THREE.InstancedMesh(sph(1,10,8),waterMat,600);jet.frustumCulled=false;water.add(jet);
+
+/* zombie capsule test */
+function touching(p,r){for(const z of zombies){if(z.dead)continue;const q=z.g.position,y=clamp(p.y,.15*z.scale,1.95*z.scale);
+ if(Math.hypot(p.x-q.x,p.y-y,p.z-q.z)<.34*z.scale+r)return z;}return null;}
+function impact(s,z){
+ burst(drops,s.p,s.big?90:3,s.big?7:2.5,s.big?.095:.032);
+ if(s.big){noise(.3,3000,400,.35);zombies.forEach(o=>{if(!o.dead&&Math.hypot(o.g.position.x-s.p.x,o.g.position.z-s.p.z)<1.15&&s.p.y<2.6*o.scale)kill(o);});
+  if(s.p.y<1)stain(s.p,0x0a1c2c,2.4,4,.55);}
+ if(z)kill(z);}
+
+/* ---------- update ---------- */
+let clock=0;
+function update(dt){
+ clock+=dt;
+ cool-=dt;if(firing&&cool<=0)fire();
+ if(!firing)tank=Math.min(100,tank+28*dt);else tank=Math.min(100,tank+3*dt);
+ if(toSpawn>0){spawnT-=dt;if(spawnT<=0){spawn();toSpawn--;spawnT=Math.max(.45,2-wave*.18)*rnd(.7,1.2);}}
+ else if(!zombies.length){if(breakT<=0){breakT=2.2;banner('WAVE CLEARED');hp=Math.min(100,hp+20);}else{breakT-=dt;if(breakT<=0){wave++;startWave();}}}
+
+ for(let i=shots.length-1;i>=0;i--){const s=shots[i];s.life-=dt;s.age+=dt;
+  const steps=Math.ceil(s.v.length()*dt/.25)||1,h=dt/steps;let z=null,done=false;
+  for(let k=0;k<steps&&!done;k++){s.v.addScaledVector(G,h);s.p.addScaledVector(s.v,h);z=touching(s.p,s.r*.5);if(z||s.p.y<.08)done=true;}
+  if(done)impact(s,z);
+  if(done||s.life<=0){if(s.m)water.remove(s.m);shots.splice(i,1);continue;}
+  if(s.m){s.m.position.copy(s.p);s.m.lookAt(tmp.copy(s.p).sub(s.v));const k=Math.min(1,.3+s.age*4),w=Math.sin(s.age*30)*.14;s.m.scale.set(k*(1+w),k*(1-w),k);
+   if(Math.random()<dt*90)drops.add(s.p,s.v.clone().multiplyScalar(.7).add(tmp.set(rnd(-1.5,1.5),rnd(-1.5,1.5),rnd(-1.5,1.5))),rnd(.015,.04),.6);}
+ }
+
+ for(let i=zombies.length-1;i>=0;i--){const z=zombies[i],p=z.g.position;
+  if(z.dead){z.dead+=dt;const k=Math.min(z.dead/.55,1);z.body.scale.set(1+k*.7,Math.max(.02,1-k),1+k*.7);z.head.position.y=.84+Math.sin(k*3)*.25;
+   if(Math.random()<dt*30)burst(goo,tmp.set(p.x,(1-k)*1.2,p.z),3,2,.07,[0x6dff1f,0x3fd10f]);
+   if(z.dead>.6){scene.remove(z.g);zombies.splice(i,1);}continue;}
+  z.rise=Math.min(1,z.rise+dt*1.2);z.body.position.y=(z.rise-1)*1.8;
+  const d=Math.hypot(p.x,p.z);z.g.rotation.y=Math.atan2(-p.x,-p.z);
+  const near=d<1.9;
+  if(z.rise>=1&&!near){p.x-=p.x/d*z.speed*dt;p.z-=p.z/d*z.speed*dt;z.phase+=dt*z.speed*3.6;}
+  const w=Math.sin(z.phase);
+  z.legs[0].rotation.x=w*.55;z.legs[1].rotation.x=-w*.55;z.torso.rotation.set(.2+Math.abs(w)*.06,w*.08,w*.09);
+  z.head.rotation.set(-.1,w*.15,Math.sin(z.phase*.5)*.25);z.arms[0].rotation.x=-.05+w*.18;z.arms[1].rotation.x=-.05-w*.18;
+  if(near){z.hit-=dt;const sw=Math.max(0,Math.sin(clock*9+z.phase));z.arms[0].rotation.x=z.arms[1].rotation.x=-.2-sw*.6;
+   if(z.hit<=0){z.hit=1.1;hp-=10;hurtA=1;shake=.2;tone(130,60,.3,.25,'sawtooth');}}
+ }
+ if(hp<=0){hp=0;gameOver();}
+}
+function effects(dt){
+ drops.update(dt);goo.update(dt);
+ let n=0;for(const s of shots){if(s.big||n>=600)continue;const sp=s.v.length();dummy.position.copy(s.p);
+  dummy.quaternion.setFromUnitVectors(UP,tmp.copy(s.v).divideScalar(sp));const k=s.s*(1+.25*Math.sin(s.age*40));dummy.scale.set(k,Math.max(k,sp*.0085),k);dummy.updateMatrix();jet.setMatrixAt(n++,dummy.matrix);}
+ jet.count=n;jet.instanceMatrix.needsUpdate=true;
+ for(let i=stains.length-1;i>=0;i--){const s=stains[i];s.life-=dt;const age=s.max-s.life;s.m.scale.setScalar(s.size*Math.min(1,.3+age*2.5));
+  s.m.material.opacity=s.op*Math.min(1,s.life/2);if(s.life<=0){scene.remove(s.m);s.m.material.dispose();stains.splice(i,1);}}
+ if(splatLife>0){splatLife-=dt;sc.style.opacity=Math.min(1,splatLife);if(splatLife<=0)sg.clearRect(0,0,sc.width,sc.height);}
+}
+
+/* ---------- camera and gun pose ---------- */
+function pose(dt){
+ const k=1-Math.pow(.002,dt),live=state==='play';
+ camera.rotation.y+=((live?-pointer.x*maxYaw:Math.sin(clock*.2)*.15)-camera.rotation.y)*k;
+ camera.rotation.x+=((live?pointer.y*.12-.06:-.06)-camera.rotation.x)*k;
+ shake*=Math.pow(.01,dt);camera.position.set(rnd(-shake,shake),EYE+rnd(-shake,shake),0);
+ recoil*=Math.pow(.0005,dt);
+ const tall=camera.aspect<.8;
+ gun.position.set(tall?.15:.36,(tall?-.46:-.39)+Math.sin(performance.now()*.0018)*.006,-1.02+recoil*.07);
+ gun.scale.setScalar(tall?.82:.95);
+ camera.updateMatrixWorld();
+ findAim();tmp.copy(aim);camera.worldToLocal(tmp).sub(gun.position).normalize();
+ tmp.lerp(tmp2.set(0,0,-1),.25).normalize();
+ gun.quaternion.setFromUnitVectors(tmp2.set(0,0,-1),tmp);
+ gun.rotateY(.22);gun.rotateZ(.12);gun.rotateX(recoil*.1);
+ pump.position.z=-.3+recoil*.08;
+ camera.updateMatrixWorld(true);
+ tankGroup.updateWorldMatrix(true,false);
+ tankWater.matrix.copy(tankGroup.matrixWorld);shell.matrix.copy(tankGroup.matrixWorld);
+ tankWater.matrixWorldNeedsUpdate=shell.matrixWorldNeedsUpdate=true;
+ /* water surface stays level on screen; height follows the tank */
+ tmp.setFromMatrixPosition(tankGroup.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
+ tankWater.material.uniforms.level.value=tmp.y-.085+.165*(tank/100);
+}
+
+/* ---------- size, render, input ---------- */
+function resize(){const w=innerWidth,h=innerHeight,pr=Math.min(devicePixelRatio||1,1.75);
+ renderer.setPixelRatio(pr);renderer.setSize(w,h,false);camera.aspect=w/h;camera.fov=w/h<.8?80:68;camera.updateProjectionMatrix();
+ const size=renderer.getDrawingBufferSize(new THREE.Vector2());uni.res.value.copy(size);
+ if(grab)grab.dispose();grab=new THREE.DataTexture(null,size.x,size.y,THREE.RGBFormat);grab.minFilter=grab.magFilter=THREE.LinearFilter;grab.generateMipmaps=false;uni.tex.value=grab;
+ const half=Math.atan(Math.tan(camera.fov*Math.PI/360)*camera.aspect);
+ maxYaw=clamp(1.15-half*.7,.25,.85);spread=Math.min(1.25,maxYaw+half*.65);
+ sc.width=w;sc.height=h;}
+addEventListener('resize',resize);resize();
+const origin=new THREE.Vector2();
+function render(){renderer.autoClear=true;renderer.render(scene,camera);renderer.copyFramebufferToTexture(origin,grab);renderer.autoClear=false;renderer.render(water,camera);}
+
+function setPointer(e){pointerType=e.pointerType||'mouse';pointer.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);
+ const c=$('cross');c.style.left=e.clientX+'px';c.style.top=e.clientY+'px';c.hidden=state!=='play';}
+addEventListener('pointermove',setPointer);
+canvas.addEventListener('pointerdown',e=>{setPointer(e);if(state==='play'){firing=true;try{canvas.setPointerCapture(e.pointerId);}catch(_){}if(cool<=0){camera.updateMatrixWorld();fire();}}});
+addEventListener('pointerup',()=>firing=false);addEventListener('pointercancel',()=>firing=false);
+canvas.addEventListener('contextmenu',e=>e.preventDefault());
+function setMode(m){mode=m;$('m1').setAttribute('aria-pressed',m===1);$('m2').setAttribute('aria-pressed',m===2);}
+$('m1').onclick=()=>setMode(1);$('m2').onclick=()=>setMode(2);
+$('snd').onclick=()=>{sound=!sound;$('snd').textContent=sound?'Sound on':'Sound off';$('snd').setAttribute('aria-pressed',sound);};
+$('pz').onclick=pause;$('play').onclick=play;
+addEventListener('keydown',e=>{if(e.key==='1')setMode(1);else if(e.key==='2')setMode(2);else if(e.key==='p'||e.key==='Escape')pause();
+ else if(e.code==='Space'&&state==='play'){e.preventDefault();firing=true;}});
+addEventListener('keyup',e=>{if(e.code==='Space')firing=false;});
+addEventListener('blur',()=>firing=false);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pause();});
+
+$('cross').hidden=true;
+/* a few zombies on the title screen */
+[[-3,-9],[2.5,-12],[5,-8.5],[-6,-14]].forEach(([x,z])=>{spawn();const o=zombies[zombies.length-1];o.g.position.set(x,0,z);o.rise=1;o.g.rotation.y=Math.atan2(-x,-z);o.torso.rotation.x=.2;});
+
+function step(dt){
+ if(state!=='paused'){
+  if(state==='play')update(dt);else clock+=dt;
+  uni.time.value=clock;effects(dt);pose(dt);
+ }
+ let wl=false,wr=false;if(state==='play')for(const z of zombies){if(z.dead)continue;tmp.copy(z.g.position);tmp.y=1.2;tmp.applyMatrix4(camera.matrixWorldInverse);const e=-tmp.z*Math.tan(camera.fov*Math.PI/360)*camera.aspect;if(tmp.x<-e)wl=true;if(tmp.x>e)wr=true;}
+ $('wl').hidden=!wl;$('wr').hidden=!wr;
+ $('hp').style.width=hp+'%';$('tank').style.width=tank+'%';
+ hurtA=Math.max(0,hurtA-dt*1.6);$('hurt').style.opacity=hurtA;
+}
+let last=performance.now();
+function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;step(dt);render();requestAnimationFrame(loop);}
+requestAnimationFrame(loop);
+/* used by automated tests */
+window.__zs={step,render,get:()=>({state,score,hp,tank,wave,n:zombies.length,gl:renderer.getContext().getError()}),zombies:()=>zombies,camera,setMode};
+})();
+</script>
+</body></html>
